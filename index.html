@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lisbon 1755</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            color: #fff;
+        }
+        #gameContainer {
+            text-align: center;
+        }
+        canvas {
+            border: 4px solid #8b7355;
+            background: #2a2a2a;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        .screen {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            padding: 40px;
+        }
+        .screen.active {
+            display: flex;
+        }
+        h1 {
+            font-size: 2.5em;
+            color: #d4a574;
+            text-shadow: 3px 3px 0 #000;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 1.2em;
+            font-family: 'Courier New', monospace;
+            background: #8b4513;
+            color: #fff;
+            border: 3px solid #5a2d0c;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        button:hover {
+            background: #a0522d;
+            transform: scale(1.05);
+        }
+        .controls {
+            background: #2a2a2a;
+            padding: 30px;
+            border: 3px solid #8b7355;
+            max-width: 500px;
+        }
+        .controls h2 {
+            color: #d4a574;
+            margin-bottom: 20px;
+        }
+        .controls p {
+            margin: 10px 0;
+            font-size: 1.1em;
+        }
+        .character-select {
+            display: flex;
+            gap: 30px;
+        }
+        .char-option {
+            padding: 20px;
+            border: 3px solid #8b7355;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: #3a3a3a;
+        }
+        .char-option:hover {
+            border-color: #d4a574;
+            transform: scale(1.05);
+        }
+        .char-option h3 {
+            margin-bottom: 10px;
+            color: #d4a574;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="titleScreen" class="screen active">
+            <h1>LISBON 1755</h1>
+            <p style="font-size: 1.2em; margin: 20px 0;">The Great Earthquake</p>
+            <button onclick="showCharacterSelect()">START GAME</button>
+        </div>
+
+        <div id="characterScreen" class="screen">
+            <h1>Choose Your Character</h1>
+            <div class="character-select">
+                <div class="char-option" onclick="selectCharacter('female')">
+                    <h3>MAID</h3>
+                    <p>A faithful servant of</p>
+                    <p>the Convento do Carmo</p>
+                </div>
+                <div class="char-option" onclick="selectCharacter('male')">
+                    <h3>MARQUÊS</h3>
+                    <p>A nobleman visiting</p>
+                    <p>the holy grounds</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="controlsScreen" class="screen">
+            <div class="controls">
+                <h2>CONTROLS</h2>
+                <p>🎮 <strong>Move:</strong> WASD or Arrow Keys</p>
+                <p>⬆️ <strong>Jump:</strong> Spacebar</p>
+                <p>💬 <strong>Interact:</strong> Enter</p>
+                <p style="margin-top: 20px; color: #d4a574;">Find the hidden collectible!</p>
+            </div>
+            <button onclick="startGame()">Got it!</button>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let gameState = 'title';
+        let playerGender = '';
+        let player = null;
+        let npcs = [];
+        let interactPrompt = null;
+        let dialogBox = null;
+        let earthquakeStarted = false;
+        let earthquakeTime = 0;
+        let shakeOffset = { x: 0, y: 0 };
+        let hasCollectible = false;
+        let collectible = null;
+        let enterPressed = false;
+
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            if (keys[e.key.toLowerCase()]) return;
+            keys[e.key.toLowerCase()] = true;
+            
+            if (e.key === 'Enter' && gameState === 'playing') {
+                if (!enterPressed) {
+                    enterPressed = true;
+                    if (dialogBox) {
+                        dialogBox = null;
+                    } else {
+                        checkInteraction();
+                    }
+                }
+            }
+        });
+        window.addEventListener('keyup', e => {
+            keys[e.key.toLowerCase()] = false;
+            if (e.key === 'Enter') {
+                enterPressed = false;
+            }
+        });
+
+        function showCharacterSelect() {
+            document.getElementById('titleScreen').classList.remove('active');
+            document.getElementById('characterScreen').classList.add('active');
+        }
+
+        function selectCharacter(gender) {
+            playerGender = gender;
+            document.getElementById('characterScreen').classList.remove('active');
+            document.getElementById('controlsScreen').classList.add('active');
+        }
+
+        function startGame() {
+            document.getElementById('controlsScreen').classList.remove('active');
+            canvas.style.display = 'block';
+            gameState = 'playing';
+            initGame();
+            gameLoop();
+        }
+
+        function initGame() {
+            player = {
+                x: 100,
+                y: 450,
+                w: 24,
+                h: 32,
+                vx: 0,
+                vy: 0,
+                speed: 3,
+                jumpPower: 10,
+                grounded: false,
+                color: playerGender === 'female' ? '#6b4423' : '#8b0000',
+                facingRight: true
+            };
+
+            collectible = {
+                x: 680,
+                y: 420,
+                w: 16,
+                h: 20,
+                found: false
+            };
+
+            npcs = [
+                { 
+                    x: 200, y: 450, 
+                    name: 'Sister Maria', 
+                    dialogue: 'The morning prayers were beautiful today. Glory be to God!', 
+                    talked: false,
+                    mood: 'happy',
+                    outfit: 'nun'
+                },
+                { 
+                    x: 350, y: 450, 
+                    name: 'Father António', 
+                    dialogue: 'Have you seen the beautiful stained glass? A gift from the King himself.', 
+                    talked: false,
+                    mood: 'content',
+                    outfit: 'priest'
+                },
+                { 
+                    x: 500, y: 450, 
+                    name: 'Brother João', 
+                    dialogue: 'I feel uneasy today... as if the earth itself is restless.', 
+                    talked: false,
+                    mood: 'worried',
+                    outfit: 'monk'
+                },
+                { 
+                    x: 300, y: 450, 
+                    name: 'Young Pilgrim', 
+                    dialogue: 'I traveled so far to pray at this holy place. God bless Lisbon!', 
+                    talked: false,
+                    mood: 'excited',
+                    outfit: 'peasant'
+                },
+                { 
+                    x: 600, y: 450, 
+                    name: 'Pope Visitor', 
+                    dialogue: 'My child, soon we shall witness God\'s power. Prepare yourself.', 
+                    talked: false, 
+                    isPope: true,
+                    mood: 'serious',
+                    outfit: 'pope'
+                },
+                { 
+                    x: 450, y: 450, 
+                    name: 'Old Woman', 
+                    dialogue: 'These old stones have stood for centuries. They shall stand forever.', 
+                    talked: false,
+                    mood: 'calm',
+                    outfit: 'elderly'
+                }
+            ];
+        }
+
+        function drawNPC(npc) {
+            const x = npc.x;
+            const y = npc.y;
+
+            // Draw based on outfit
+            if (npc.outfit === 'nun') {
+                // Black habit
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // White collar
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x + 6, y + 10, 16, 4);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Habit head
+                ctx.fillStyle = '#000';
+                ctx.fillRect(x + 4, y - 6, 20, 8);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x + 8, y - 4, 12, 4);
+            } else if (npc.outfit === 'priest') {
+                // Black cassock
+                ctx.fillStyle = '#1a1a1a';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // White collar
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x + 6, y + 10, 16, 3);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Hair
+                ctx.fillStyle = '#4a3020';
+                ctx.fillRect(x + 8, y - 6, 12, 6);
+            } else if (npc.outfit === 'monk') {
+                // Brown robe
+                ctx.fillStyle = '#6b4423';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // Rope belt
+                ctx.fillStyle = '#8b7355';
+                ctx.fillRect(x + 4, y + 20, 20, 2);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Hood
+                ctx.fillStyle = '#6b4423';
+                ctx.fillRect(x + 4, y - 6, 20, 10);
+            } else if (npc.outfit === 'pope') {
+                // White robe
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // Gold trim
+                ctx.fillStyle = '#ffd700';
+                ctx.fillRect(x + 2, y + 10, 24, 2);
+                ctx.fillRect(x + 2, y + 32, 24, 2);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Mitre
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(x + 6, y - 12, 16, 14);
+                ctx.fillStyle = '#ffd700';
+                ctx.fillRect(x + 8, y - 10, 12, 2);
+            } else if (npc.outfit === 'peasant') {
+                // Simple tunic
+                ctx.fillStyle = '#8b6f47';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Hair
+                ctx.fillStyle = '#3a2010';
+                ctx.fillRect(x + 8, y - 6, 12, 6);
+            } else if (npc.outfit === 'elderly') {
+                // Dark dress
+                ctx.fillStyle = '#3a3a3a';
+                ctx.fillRect(x, y + 8, 28, 28);
+                // Shawl
+                ctx.fillStyle = '#5a4a4a';
+                ctx.fillRect(x + 2, y + 8, 24, 8);
+                // Face
+                ctx.fillStyle = '#c9a882';
+                ctx.fillRect(x + 8, y - 2, 12, 14);
+                // Hair (gray)
+                ctx.fillStyle = '#9a9a9a';
+                ctx.fillRect(x + 8, y - 6, 12, 6);
+            }
+
+            // Arms
+            ctx.fillStyle = '#d4a574';
+            ctx.fillRect(x - 2, y + 12, 4, 12);
+            ctx.fillRect(x + 26, y + 12, 4, 12);
+
+            // Legs/feet
+            ctx.fillStyle = '#4a4a4a';
+            ctx.fillRect(x + 6, y + 32, 7, 4);
+            ctx.fillRect(x + 15, y + 32, 7, 4);
+        }
+
+        function drawPortrait(npc) {
+            const px = 70;
+            const py = 420;
+            const size = 64;
+
+            // Portrait background
+            ctx.fillStyle = '#2a2a2a';
+            ctx.fillRect(px - 5, py - 5, size + 10, size + 10);
+            ctx.fillStyle = '#8b7355';
+            ctx.strokeStyle = '#d4a574';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(px - 5, py - 5, size + 10, size + 10);
+
+            // Draw large portrait based on outfit
+            const cx = px + size/2;
+            const cy = py + size/2;
+
+            if (npc.outfit === 'nun') {
+                // Habit
+                ctx.fillStyle = '#000';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(px + 16, cy + 4, 32, 6);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Habit head
+                ctx.fillStyle = '#000';
+                ctx.fillRect(px + 16, py + 10, 32, 12);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(px + 20, py + 12, 24, 6);
+            } else if (npc.outfit === 'priest') {
+                // Cassock
+                ctx.fillStyle = '#1a1a1a';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(px + 16, cy + 4, 32, 4);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Hair
+                ctx.fillStyle = '#4a3020';
+                ctx.fillRect(px + 20, py + 10, 24, 10);
+            } else if (npc.outfit === 'monk') {
+                // Robe
+                ctx.fillStyle = '#6b4423';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Hood
+                ctx.fillStyle = '#6b4423';
+                ctx.fillRect(px + 16, py + 8, 32, 16);
+            } else if (npc.outfit === 'pope') {
+                // White robe
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                ctx.fillStyle = '#ffd700';
+                ctx.fillRect(px + 12, cy + 4, 40, 3);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Mitre
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(px + 18, py + 4, 28, 18);
+                ctx.fillStyle = '#ffd700';
+                ctx.fillRect(px + 20, py + 8, 24, 3);
+            } else if (npc.outfit === 'peasant') {
+                // Tunic
+                ctx.fillStyle = '#8b6f47';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                // Face
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Hair
+                ctx.fillStyle = '#3a2010';
+                ctx.fillRect(px + 20, py + 10, 24, 10);
+            } else if (npc.outfit === 'elderly') {
+                // Dress
+                ctx.fillStyle = '#3a3a3a';
+                ctx.fillRect(px + 8, cy, 48, 40);
+                ctx.fillStyle = '#5a4a4a';
+                ctx.fillRect(px + 10, cy, 44, 12);
+                // Face
+                ctx.fillStyle = '#c9a882';
+                ctx.fillRect(px + 20, py + 16, 24, 28);
+                // Gray hair
+                ctx.fillStyle = '#9a9a9a';
+                ctx.fillRect(px + 20, py + 10, 24, 10);
+            }
+
+            // Eyes based on mood
+            ctx.fillStyle = '#000';
+            if (npc.mood === 'happy') {
+                ctx.fillRect(px + 26, py + 26, 4, 3);
+                ctx.fillRect(px + 34, py + 26, 4, 3);
+                // Smile
+                ctx.fillRect(px + 28, py + 36, 8, 2);
+            } else if (npc.mood === 'worried') {
+                ctx.fillRect(px + 26, py + 26, 4, 4);
+                ctx.fillRect(px + 34, py + 26, 4, 4);
+                // Frown
+                ctx.fillRect(px + 28, py + 38, 8, 2);
+            } else if (npc.mood === 'excited') {
+                ctx.fillRect(px + 26, py + 26, 5, 5);
+                ctx.fillRect(px + 34, py + 26, 5, 5);
+                // Big smile
+                ctx.fillRect(px + 26, py + 36, 12, 2);
+            } else if (npc.mood === 'serious') {
+                ctx.fillRect(px + 26, py + 26, 4, 4);
+                ctx.fillRect(px + 34, py + 26, 4, 4);
+                // Straight mouth
+                ctx.fillRect(px + 28, py + 36, 8, 2);
+            } else if (npc.mood === 'calm') {
+                ctx.fillRect(px + 26, py + 28, 4, 3);
+                ctx.fillRect(px + 34, py + 28, 4, 3);
+                // Gentle smile
+                ctx.fillRect(px + 28, py + 36, 8, 2);
+            } else {
+                ctx.fillRect(px + 26, py + 26, 4, 4);
+                ctx.fillRect(px + 34, py + 26, 4, 4);
+                ctx.fillRect(px + 28, py + 36, 8, 2);
+            }
+        }
+
+        function checkInteraction() {
+            if (earthquakeStarted || dialogBox) return;
+
+            for (let npc of npcs) {
+                const dist = Math.abs(player.x - npc.x);
+                if (dist < 50) {
+                    dialogBox = { npc: npc, text: npc.dialogue, name: npc.name };
+                    npc.talked = true;
+                    
+                    if (npc.isPope && !earthquakeStarted) {
+                        setTimeout(() => {
+                            earthquakeStarted = true;
+                        }, 100);
+                    }
+                    return;
+                }
+            }
+
+            if (!hasCollectible && collectible && !collectible.found) {
+                const dist = Math.sqrt((player.x - collectible.x) ** 2 + (player.y - collectible.y) ** 2);
+                if (dist < 40) {
+                    collectible.found = true;
+                    hasCollectible = true;
+                    dialogBox = { text: 'You found a golden chalice! A sacred treasure!', name: 'Discovery', special: true };
+                    return;
+                }
+            }
+        }
+
+        function update() {
+            if (gameState !== 'playing') return;
+
+            if (earthquakeStarted) {
+                earthquakeTime++;
+                shakeOffset.x = (Math.random() - 0.5) * earthquakeTime * 0.3;
+                shakeOffset.y = (Math.random() - 0.5) * earthquakeTime * 0.3;
+
+                npcs.forEach(npc => {
+                    npc.x += (Math.random() - 0.5) * 5;
+                    npc.y = 450;
+                    if (npc.x < -50) npc.x = 850;
+                    if (npc.x > 850) npc.x = -50;
+                });
+
+                if (earthquakeTime > 300) {
+                    gameState = 'ended';
+                }
+                return;
+            }
+
+            if (keys['a'] || keys['arrowleft']) {
+                player.vx = -player.speed;
+                player.facingRight = false;
+            } else if (keys['d'] || keys['arrowright']) {
+                player.vx = player.speed;
+                player.facingRight = true;
+            } else {
+                player.vx = 0;
+            }
+
+            if ((keys[' '] || keys['w'] || keys['arrowup']) && player.grounded) {
+                player.vy = -player.jumpPower;
+                player.grounded = false;
+            }
+
+            player.vy += 0.5;
+            player.x += player.vx;
+            player.y += player.vy;
+
+            if (player.y >= 450) {
+                player.y = 450;
+                player.vy = 0;
+                player.grounded = true;
+            }
+
+            if (player.x < 0) player.x = 0;
+            if (player.x > 800 - player.w) player.x = 800 - player.w;
+
+            interactPrompt = null;
+            if (!dialogBox) {
+                for (let npc of npcs) {
+                    if (Math.abs(player.x - npc.x) < 50) {
+                        interactPrompt = 'Press ENTER';
+                        break;
+                    }
+                }
+                if (!hasCollectible && collectible && !collectible.found) {
+                    const dist = Math.sqrt((player.x - collectible.x) ** 2 + (player.y - collectible.y) ** 2);
+                    if (dist < 40) interactPrompt = 'Press ENTER';
+                }
+            }
+        }
+
+        function draw() {
+            ctx.save();
+            ctx.translate(shakeOffset.x, shakeOffset.y);
+            
+            const grad = ctx.createLinearGradient(0, 0, 0, 600);
+            grad.addColorStop(0, earthquakeStarted ? '#4a0000' : '#87ceeb');
+            grad.addColorStop(1, earthquakeStarted ? '#2a0000' : '#e0f6ff');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 800, 600);
+
+            ctx.fillStyle = '#5a4a3a';
+            ctx.fillRect(0, 500, 800, 100);
+
+            ctx.fillStyle = '#6b5a4a';
+            for (let i = 0; i < 10; i++) {
+                ctx.fillRect(i * 85, 400, 75, 100);
+            }
+
+            ctx.fillStyle = '#8b7355';
+            ctx.fillRect(650, 450, 100, 50);
+            ctx.fillStyle = '#d4a574';
+            ctx.fillRect(680, 430, 40, 20);
+
+            ctx.fillStyle = '#87ceeb';
+            ctx.fillRect(700, 350, 60, 40);
+            ctx.fillStyle = '#000';
+            ctx.fillRect(715, 365, 15, 10);
+            ctx.fillRect(720, 372, 5, 8);
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(717, 367, 3, 3);
+
+            const colors = ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a8e6cf'];
+            for (let i = 0; i < 4; i++) {
+                ctx.fillStyle = colors[i];
+                ctx.fillRect(100 + i * 150, 350, 50, 40);
+            }
+
+            if (collectible && !collectible.found) {
+                ctx.fillStyle = '#ffd700';
+                ctx.fillRect(collectible.x, collectible.y, collectible.w, collectible.h);
+                ctx.fillStyle = '#ffed4e';
+                ctx.fillRect(collectible.x + 4, collectible.y + 2, 8, 8);
+                ctx.fillRect(collectible.x + 6, collectible.y + 12, 4, 6);
+            }
+
+            npcs.forEach(npc => drawNPC(npc));
+
+            // Player
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y + 8, player.w, player.h - 8);
+            ctx.fillStyle = '#d4a574';
+            ctx.fillRect(player.x + 4, player.y - 2, 16, 14);
+            
+            if (playerGender === 'female') {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(player.x + 2, player.y - 4, 20, 6);
+                ctx.fillStyle = player.color;
+                ctx.fillRect(player.x + 8, player.y + 12, 8, 4);
+            } else {
+                ctx.fillStyle = '#4a3020';
+                ctx.fillRect(player.x + 4, player.y - 6, 16, 6);
+            }
+
+            // Eyes
+            ctx.fillStyle = '#000';
+            if (player.facingRight) {
+                ctx.fillRect(player.x + 10, player.y + 2, 2, 2);
+                ctx.fillRect(player.x + 14, player.y + 2, 2, 2);
+            } else {
+                ctx.fillRect(player.x + 8, player.y + 2, 2, 2);
+                ctx.fillRect(player.x + 12, player.y + 2, 2, 2);
+            }
+
+            // Arms
+            ctx.fillStyle = '#d4a574';
+            ctx.fillRect(player.x + 2, player.y + 12, 4, 10);
+            ctx.fillRect(player.x + 18, player.y + 12, 4, 10);
+
+            // Legs
+            ctx.fillStyle = '#4a4a4a';
+            ctx.fillRect(player.x + 6, player.y + 28, 5, 8);
+            ctx.fillRect(player.x + 13, player.y + 28, 5, 8);
+
+            if (earthquakeStarted) {
+                for (let i = 0; i < 20; i++) {
+                    ctx.fillStyle = '#8b7355';
+                    const x = (i * 40 + earthquakeTime * 2) % 800;
+                    const y = (earthquakeTime * 3 + i * 20) % 600;
+                    ctx.fillRect(x, y, 15, 15);
+                }
+
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    ctx.moveTo(i * 200, 400);
+                    ctx.lineTo(i * 200 + 50, 600);
+                }
+                ctx.stroke();
+
+                ctx.fillStyle = '#ff0000';
+                ctx.font = 'bold 30px Courier New';
+                ctx.fillText('EARTHQUAKE!', 300, 100);
+            }
+
+            ctx.restore();
+
+            if (interactPrompt && !dialogBox) {
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(300, 50, 200, 40);
+                ctx.fillStyle = '#fff';
+                ctx.font = '16px Courier New';
+                ctx.fillText(interactPrompt, 330, 75);
+            }
+
+            if (dialogBox) {
+                // Draw portrait if NPC
+                if (dialogBox.npc) {
+                    drawPortrait(dialogBox.npc);
+                }
+
+                // Dialog box
+                ctx.fillStyle = 'rgba(20, 20, 20, 0.95)';
+                ctx.fillRect(150, 410, 630, 170);
+                ctx.strokeStyle = '#d4a574';
+                ctx.lineWidth = 4;
+                ctx.strokeRect(150, 410, 630, 170);
+
+                // Inner border
+                ctx.strokeStyle = '#8b7355';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(155, 415, 620, 160);
+
+                // Name plate
+                ctx.fillStyle = '#d4a574';
+                ctx.fillRect(165, 420, 200, 30);
+                ctx.fillStyle = '#000';
+                ctx.font = 'bold 18px Courier New';
+                ctx.fillText(dialogBox.name, 175, 441);
+
+                // Dialogue text
+                ctx.fillStyle = '#fff';
+                ctx.font = '16px Courier New';
+                const words = dialogBox.text.split(' ');
+                let line = '';
+                let y = 475;
+                const maxWidth = 590;
+                for (let word of words) {
+                    const testLine = line + word + ' ';
+                    const metrics = ctx.measureText(testLine);
+                    if (metrics.width > maxWidth && line !== '') {
+                        ctx.fillText(line, 165, y);
+                        line = word + ' ';
+                        y += 22;
+                    } else {
+                        line = testLine;
+                    }
+                }
+                ctx.fillText(line, 165, y);
+
+                // "Press ENTER to close" indicator
+                ctx.fillStyle = '#8b7355';
+                ctx.font = '12px Courier New';
+                ctx.fillText('Press ENTER to close', 620, 570);
+            }
+
+            if (hasCollectible && !earthquakeStarted) {
+                ctx.fillStyle = '#ffd700';
+                ctx.font = 'bold 16px Courier New';
+                ctx.fillText('⭐ Chalice Found!', 650, 30);
+            }
+
+            if (gameState === 'ended') {
+                ctx.fillStyle = 'rgba(0,0,0,0.9)';
+                ctx.fillRect(0, 0, 800, 600);
+                ctx.fillStyle = '#d4a574';
+                ctx.font = 'bold 36px Courier New';
+                ctx.fillText('DEMO END', 300, 250);
+                ctx.fillStyle = '#fff';
+                ctx.font = '18px Courier New';
+                ctx.fillText('The Great Lisbon Earthquake of 1755', 220, 300);
+                ctx.fillText('Thousands fled as the city crumbled...', 220, 330);
+                if (hasCollectible) {
+                    ctx.fillStyle = '#ffd700';
+                    ctx.fillText('You saved the sacred chalice!', 250, 380);
+                }
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+    </script>
+</body>
+</html>
